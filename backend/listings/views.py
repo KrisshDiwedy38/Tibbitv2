@@ -29,28 +29,31 @@ class ListingViewSet(viewsets.ModelViewSet):
     ordering = ['-created_at']
 
     def get_queryset(self):
-        if self.action == 'retrieve':
-            base = Listings.objects.all().select_related('category', 'seller').prefetch_related('images')
-            user = self.request.user
-            if user and user.is_authenticated:
-                return base.filter(Q(status__in=['active', 'sold']) | Q(seller=user))
-            return base.filter(status__in=['active', 'sold'])
+        user = self.request.user
+        base = Listings.objects.select_related('category', 'seller').prefetch_related('images')
 
         if self.action in ['update', 'partial_update', 'destroy']:
-            return Listings.objects.all().select_related('category', 'seller').prefetch_related('images')
+            # Only your own listings; anyone else's id is a 404, not a 403,
+            # so the response doesn't confirm that the listing exists.
+            return base.filter(seller=user)
 
-        status_param = self.request.query_params.get('status')
-        if status_param:
-            if status_param == 'all':
-                return Listings.objects.all().select_related('category', 'seller').prefetch_related('images')
-            return Listings.objects.filter(status=status_param).select_related('category', 'seller').prefetch_related('images')
-        
-        return Listings.objects.filter(status__in=['active', 'sold']).select_related('category', 'seller').prefetch_related('images')
+        # Campus isolation: a student only ever sees listings from sellers at their
+        # own university. This also covers save/unsave, which use get_object().
+        # The join uses the existing FK indexes on users.university_id and listings.seller_id.
+        if not user.university_id:
+            return base.none()
+        campus = base.filter(seller__university_id=user.university_id)
+
+        if self.action == 'retrieve':
+            # Your own hidden/expired listings stay viewable to you.
+            return campus.filter(Q(status__in=['active', 'sold']) | Q(seller=user))
+
+        # Deleted/expired listings are never browsable here (that used to be possible
+        # with ?status=all); a seller's own listings in any status come from /mine/.
+        return campus.filter(status__in=['active', 'sold'])
 
     def get_permissions(self):
-        if self.action in ['list', 'retrieve']:
-            return [permissions.AllowAny()]
-        if self.action in ['update', 'partial_update', 'destroy', 'mine']:
+        if self.action in ['update', 'partial_update', 'destroy']:
             return [permissions.IsAuthenticated(), IsOwnerOrReadOnly()]
         return [permissions.IsAuthenticated()]
 

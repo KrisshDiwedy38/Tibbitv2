@@ -62,9 +62,14 @@ class ConversationViewSet(viewsets.ModelViewSet):
         if not seller_id:
             return Response({'seller': 'Seller ID is required.'}, status=status.HTTP_400_BAD_REQUEST)
             
+        # Campus isolation: you can only start a chat with someone at your university.
+        # Other campuses get the same 404 as a missing user. (Without a university,
+        # university_id=None would match every other user who has none.)
+        if not buyer.university_id:
+            return Response({'seller': 'Seller not found.'}, status=status.HTTP_404_NOT_FOUND)
         try:
-            seller = User.objects.get(id=seller_id)
-        except User.DoesNotExist:
+            seller = User.objects.get(id=seller_id, university_id=buyer.university_id)
+        except (User.DoesNotExist, ValueError):
             return Response({'seller': 'Seller not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         if buyer == seller:
@@ -77,7 +82,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
         listing_id = request.data.get('listing') or request.data.get('listing_id')
         if listing_id:
             try:
-                listing = Listings.objects.get(id=listing_id)
+                listing = Listings.objects.get(id=listing_id, seller__university_id=buyer.university_id)
                 content_type = ContentType.objects.get_for_model(Listings)
                 object_id = listing.id
             except Listings.DoesNotExist:

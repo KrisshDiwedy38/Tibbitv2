@@ -103,6 +103,15 @@ class TransactionCreateSerializer(serializers.ModelSerializer):
         listing = attrs.get('listing')
         buyer = attrs.get('buyer')
 
+        # Campus isolation: same rule as listing browsing, so an id from another
+        # campus can't be traded on directly. Same message as an unavailable listing,
+        # so it doesn't reveal that the listing exists elsewhere.
+        if not request.user.university_id or listing.seller.university_id != request.user.university_id:
+            raise serializers.ValidationError({"listing": "This listing is no longer available for a new trade."})
+
+        if buyer and buyer.university_id != request.user.university_id:
+            raise serializers.ValidationError({"buyer": "You can only trade with students from your campus."})
+
         if listing.status != 'active':
             raise serializers.ValidationError({"listing": "This listing is no longer available for a new trade."})
 
