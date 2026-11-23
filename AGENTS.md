@@ -177,7 +177,7 @@ marketing/                # Marketing assets
 └── Tibbit_Intro.png      # Intro graphic
 
 vercel.json               # Vercel monorepo build config
-requirements.txt          # Python dependencies
+requirements.txt          # Points to backend/backend/requirements.txt (the real dependency list Vercel installs)
 example.env               # Template for environment variables
 TibbitToDo.txt            # Product feature backlog / notes
 ```
@@ -472,7 +472,7 @@ FOUNDER_EMAIL         Destination email for contact/bug reports
 
 - WebSockets cannot work on Vercel serverless — need separate hosting for Channels/Daphne
 - `InMemoryChannelLayer` is dev-only — must switch to `channels-redis` for production (package is already installed, just not wired into `CHANNEL_LAYERS`)
-- `celery`, `redis`, and `django-filter` are in `requirements.txt`/`INSTALLED_APPS` with zero usage anywhere in the codebase (no `@shared_task`, no `celery.py`, no `DjangoFilterBackend`) — either wire them up or drop them
+- `redis` is installed but unused until the Redis cache/channel layer is wired up (`celery` and `python-decouple` were removed as unused; `django-filter` is used by `ListingViewSet`)
 - `launchpad`/`community` apps have full model schemas but no `urls.py`/`serializers.py` and empty `views.py` — unreachable from any endpoint; frontend routes for both are "coming soon" stubs
 - File uploads using local media — S3 migration pending (storage backend already supports both via `ProxyStorage`, just needs Supabase env vars set)
 - Test coverage is uneven: `messaging` and `transactions` have real test suites; `users` (the auth/OTP app), `listings`, `community`, and `launchpad` only have empty stub `tests.py` files
