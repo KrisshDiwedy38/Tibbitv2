@@ -12,7 +12,7 @@ class TransactionSerializer(serializers.ModelSerializer):
     buyer_avatar = serializers.SerializerMethodField()
     listing_title = serializers.CharField(source='listing.title', read_only=True)
     listing_image = serializers.SerializerMethodField()
-    my_otp = serializers.SerializerMethodField()
+    my_code_issued = serializers.SerializerMethodField()
     i_verified = serializers.SerializerMethodField()
     other_party_verified = serializers.SerializerMethodField()
     has_reviewed = serializers.SerializerMethodField()
@@ -24,7 +24,7 @@ class TransactionSerializer(serializers.ModelSerializer):
             'buyer', 'buyer_email', 'buyer_name', 'buyer_avatar',
             'listing', 'listing_title', 'listing_image', 'agreed_price',
             'status', 'seller_verified', 'buyer_verified', 'i_verified',
-            'other_party_verified', 'my_otp', 'has_reviewed', 'notes',
+            'other_party_verified', 'my_code_issued', 'has_reviewed', 'notes',
             'created_at', 'completed_at', 'cancelled_at'
         ]
         read_only_fields = [
@@ -54,17 +54,13 @@ class TransactionSerializer(serializers.ModelSerializer):
                 return None
         return None
 
-    def get_my_otp(self, obj):
+    def get_my_code_issued(self, obj):
+        """Whether the current user already has a code. The code itself is never readable again."""
         request = self.context.get('request')
         if not request or not request.user.is_authenticated:
-            return None
-        if obj.status != 'pending':
-            return None
-        if request.user == obj.seller:
-            return obj.seller_otp
-        if request.user == obj.buyer:
-            return obj.buyer_otp
-        return None
+            return False
+        party = obj.party_of(request.user)
+        return bool(party and getattr(obj, f'{party}_otp'))
 
     def get_i_verified(self, obj):
         """Has the current user completed THEIR verification action (entered the other party's OTP)?"""

@@ -2,8 +2,8 @@ from django.db import models, transaction as db_transaction
 from django.conf import settings
 from django.utils import timezone
 from datetime import timedelta
+from backend.otp import check_code, hash_code, new_code
 from listings.models import Listings
-import secrets
 
 
 class Transaction(models.Model):
@@ -50,14 +50,15 @@ class Transaction(models.Model):
    )
    
    # OTP verification for seller
-   seller_otp = models.CharField(max_length=6, blank=True, null=True)
+   # seller_otp / buyer_otp hold an HMAC of each party's code (backend/otp.py), never the code.
+   seller_otp = models.CharField(max_length=64, blank=True, null=True)
    seller_otp_created_at = models.DateTimeField(blank=True, null=True)
    seller_otp_attempts = models.PositiveSmallIntegerField(default=0)
    seller_verified = models.BooleanField(default=False)
    seller_verified_at = models.DateTimeField(blank=True, null=True)
 
    # OTP verification for buyer
-   buyer_otp = models.CharField(max_length=6, blank=True, null=True)
+   buyer_otp = models.CharField(max_length=64, blank=True, null=True)
    buyer_otp_created_at = models.DateTimeField(blank=True, null=True)
    buyer_otp_attempts = models.PositiveSmallIntegerField(default=0)
    buyer_verified = models.BooleanField(default=False)
@@ -94,22 +95,39 @@ class Transaction(models.Model):
       self.clean()
       super().save(*args, **kwargs)
     
-   def generate_otps(self):
+   def party_of(self, user):
+      """'seller', 'buyer', or None for someone outside the trade."""
+      if user.pk == self.seller_id:
+         return 'seller'
+      if user.pk == self.buyer_id:
+         return 'buyer'
+      return None
+
+   def _otp_context(self, party):
+      return f"trade:{self.pk}:{party}"
+
+   def issue_code(self, party):
       """
-      Generate OTPs for both seller and buyer
-      Returns (seller_otp, buyer_otp)
+      Give `party` a fresh code and return it. Only its hash is stored, so this
+      return value is the one and only time the plaintext exists: the API shows
+      it to its owner once, and losing it means asking for a new one.
+      Returns None if the trade is no longer pending.
+
+      The failed-attempt counter for this code is deliberately NOT reset: otherwise
+      the person guessing could get unlimited tries by having a new code issued.
       """
-      # Generate seller OTP
-      self.seller_otp = str(secrets.randbelow(1000000)).zfill(6)
-      self.seller_otp_created_at = timezone.now()
-      
-      # Generate buyer OTP
-      self.buyer_otp = str(secrets.randbelow(1000000)).zfill(6)
-      self.buyer_otp_created_at = timezone.now()
-      
-      self.save()
-      return self.seller_otp, self.buyer_otp
-   
+      with db_transaction.atomic():
+         trade = Transaction.objects.select_for_update().get(pk=self.pk)
+         if trade.status != 'pending':
+            code = None
+         else:
+            code = new_code()
+            setattr(trade, f'{party}_otp', hash_code(code, trade._otp_context(party)))
+            setattr(trade, f'{party}_otp_created_at', timezone.now())
+            trade.save(update_fields=[f'{party}_otp', f'{party}_otp_created_at'])
+      self.refresh_from_db()
+      return code
+
    def _otp_still_valid(self, created_at):
       """A trade code is valid for OTP_VALID_FOR after it was generated."""
       return bool(created_at) and timezone.now() - created_at < self.OTP_VALID_FOR
@@ -142,9 +160,9 @@ class Transaction(models.Model):
       if self.status != 'pending':
          return False, f"Transaction is already {self.status}."
 
-      stored_otp = getattr(self, f'{party}_otp')
-      if not stored_otp:
-         return False, f"No OTP found for {party}."
+      stored_hash = getattr(self, f'{party}_otp')
+      if not stored_hash:
+         return False, f"The {party} hasn't opened their code yet. Ask them to tap 'Show my code'."
 
       if getattr(self, f'{party}_verified'):
          return True, f"{label} is already verified."
@@ -156,7 +174,7 @@ class Transaction(models.Model):
       if not self._otp_still_valid(getattr(self, f'{party}_otp_created_at')):
          return False, f"{label} OTP has expired."
 
-      if not secrets.compare_digest(stored_otp, entered_otp):
+      if not check_code(entered_otp, stored_hash, self._otp_context(party)):
          attempts += 1
          setattr(self, f'{party}_otp_attempts', attempts)
          self.save(update_fields=[f'{party}_otp_attempts'])

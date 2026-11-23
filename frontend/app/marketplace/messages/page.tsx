@@ -105,7 +105,8 @@ interface TransactionData {
   buyer_verified: boolean;
   i_verified: boolean;
   other_party_verified: boolean;
-  my_otp: string | null;
+  my_code_issued: boolean;
+  my_otp?: string | null; // only on the create response; codes are stored hashed and never re-sent
   has_reviewed: boolean;
   created_at: string;
   completed_at: string | null;
@@ -141,6 +142,10 @@ function MessagesContent() {
   const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
   const [copiedOtp, setCopiedOtp] = useState(false);
+  // The server shows each code once, so it lives only in memory, tagged with its
+  // trade id so a code is never displayed against a different trade.
+  const [myCode, setMyCode] = useState<{ tradeId: number; code: string } | null>(null);
+  const [isFetchingCode, setIsFetchingCode] = useState(false);
 
   // Delete conversation
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
@@ -346,6 +351,7 @@ function MessagesContent() {
       // The create response already carries the full transaction shape —
       // no need for the extra for_context round trip that follows a fresh select.
       setActiveTransaction(res.data);
+      if (res.data.my_otp) setMyCode({ tradeId: res.data.id, code: res.data.my_otp });
 
       // Best-effort system message: the trade already succeeded above, so a
       // failure here is logged but not surfaced as a failed trade.
@@ -414,6 +420,22 @@ function MessagesContent() {
       setDeleteConversationError(extractDRFError(err?.response?.data));
     } finally {
       setIsDeletingConversation(false);
+    }
+  };
+
+  // Issues a fresh code for me (the first time, or after losing it) and shows it once.
+  const handleGetMyCode = async () => {
+    if (!activeTransaction || isFetchingCode) return;
+    setIsFetchingCode(true);
+    setTradeActionError(null);
+    try {
+      const res = await api.post(`/api/transactions/${activeTransaction.id}/my_code/`);
+      setMyCode({ tradeId: activeTransaction.id, code: res.data.code });
+      setActiveTransaction(prev => (prev ? { ...prev, my_code_issued: true } : prev));
+    } catch (err: any) {
+      setTradeActionError(extractDRFError(err?.response?.data));
+    } finally {
+      setIsFetchingCode(false);
     }
   };
 
@@ -693,20 +715,39 @@ function MessagesContent() {
                             Share your code in person during meetup to verify the handoff:
                           </p>
 
-                          {activeTransaction.my_otp && (
-                            <div className="flex items-center gap-2 pt-1">
-                              <span className="text-xs font-bold text-on-surface">Your Code:</span>
-                              <span className="px-3 py-1 bg-primary text-black font-black text-base rounded-lg tracking-widest font-mono">
-                                {activeTransaction.my_otp}
-                              </span>
-                              <button
-                                onClick={() => handleCopyOtp(activeTransaction.my_otp!)}
-                                className="p-1 rounded hover:bg-surface-container text-on-surface-variant hover:text-primary transition-colors text-xs flex items-center gap-1 font-bold cursor-pointer"
-                              >
-                                {copiedOtp ? <Check className="w-3.5 h-3.5 text-primary" /> : <Copy className="w-3.5 h-3.5" />}
-                                {copiedOtp ? "Copied" : "Copy"}
-                              </button>
+                          {myCode && myCode.tradeId === activeTransaction.id ? (
+                            <div className="space-y-1 pt-1">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-bold text-on-surface">Your Code:</span>
+                                <span className="px-3 py-1 bg-primary text-black font-black text-base rounded-lg tracking-widest font-mono">
+                                  {myCode.code}
+                                </span>
+                                <button
+                                  onClick={() => handleCopyOtp(myCode.code)}
+                                  className="p-1 rounded hover:bg-surface-container text-on-surface-variant hover:text-primary transition-colors text-xs flex items-center gap-1 font-bold cursor-pointer"
+                                >
+                                  {copiedOtp ? <Check className="w-3.5 h-3.5 text-primary" /> : <Copy className="w-3.5 h-3.5" />}
+                                  {copiedOtp ? "Copied" : "Copy"}
+                                </button>
+                              </div>
+                              <p className="text-[11px] text-on-surface-variant">
+                                Shown only once. Note it down; if you lose it, get a new code.
+                              </p>
                             </div>
+                          ) : (
+                            <button
+                              onClick={handleGetMyCode}
+                              disabled={isFetchingCode}
+                              className="mt-1 flex items-center gap-1.5 px-3 py-1.5 bg-primary text-black border-2 border-black rounded-lg font-black text-xs uppercase tracking-tight cursor-pointer disabled:opacity-50"
+                            >
+                              {isFetchingCode ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                              {activeTransaction.my_code_issued ? "Get a new code" : "Show my code"}
+                            </button>
+                          )}
+                          {myCode?.tradeId !== activeTransaction.id && activeTransaction.my_code_issued && (
+                            <p className="text-[11px] text-on-surface-variant">
+                              Your earlier code still works if you noted it. A new code replaces it.
+                            </p>
                           )}
                         </div>
 

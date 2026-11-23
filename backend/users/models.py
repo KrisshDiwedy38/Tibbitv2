@@ -4,12 +4,12 @@ from django.contrib.auth.models import AbstractUser
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
 from datetime import timedelta
+from backend.otp import check_code, hash_code, new_code
 from backend.storage_backends import AvatarStorage
 from .managers import CustomUserManager
 
 import logging
 import math
-import secrets
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,8 @@ class CustomUser(AbstractUser):
 
    #Email Verification Fields
    is_email_verified = models.BooleanField(default=False)
-   email_otp = models.CharField(max_length=6, blank=True, null=True)
+   # HMAC of the current code (backend/otp.py), never the code itself.
+   email_otp = models.CharField(max_length=64, blank=True, null=True)
    otp_created_at = models.DateTimeField(blank=True, null=True)
    otp_attempts = models.IntegerField(default=0)
    # Sends and failed attempts share one window (settings.OTP_WINDOW_MINUTES).
@@ -148,6 +149,9 @@ class CustomUser(AbstractUser):
       """Fresh copy of this row with a FOR UPDATE lock. Call inside db_transaction.atomic()."""
       return type(self).objects.select_for_update().get(pk=self.pk)
 
+   def _otp_context(self):
+      return f"user:{self.pk}:email"
+
    def _otp_window_active(self):
       return bool(self.otp_window_start) and (
          timezone.now() - self.otp_window_start < timedelta(minutes=settings.OTP_WINDOW_MINUTES)
@@ -178,8 +182,8 @@ class CustomUser(AbstractUser):
          if user.otp_send_count >= settings.OTP_MAX_SENDS_PER_WINDOW:
             self.refresh_from_db()
             return None
-         otp = str(secrets.randbelow(1000000)).zfill(6)
-         user.email_otp = otp
+         otp = new_code()
+         user.email_otp = hash_code(otp, user._otp_context())
          user.otp_created_at = timezone.now()
          user.otp_send_count += 1
          user.save(update_fields=['email_otp', 'otp_created_at', 'otp_send_count', 'otp_attempts', 'otp_window_start'])
@@ -233,7 +237,7 @@ class CustomUser(AbstractUser):
       if not self.is_otp_valid():
          return False, "OTP has expired, Please request a new OTP"
 
-      if not secrets.compare_digest(self.email_otp, entered_otp):
+      if not check_code(entered_otp, self.email_otp, self._otp_context()):
          self.otp_attempts += 1
          self.save(update_fields=['otp_attempts'])
          remaining = max(0, settings.OTP_MAX_ATTEMPTS - self.otp_attempts)

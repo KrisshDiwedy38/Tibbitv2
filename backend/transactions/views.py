@@ -47,10 +47,25 @@ class TransactionViewSet(viewsets.ModelViewSet):
             buyer = request.user
 
         transaction = serializer.save(buyer=buyer, seller=seller)
-        transaction.generate_otps()
+        # Only the creator's code exists yet; it is returned here once and never
+        # again. The other party gets theirs from the my_code action.
+        my_code = transaction.issue_code(transaction.party_of(request.user))
 
         out_serializer = TransactionSerializer(transaction, context={'request': request})
-        return Response(out_serializer.data, status=status.HTTP_201_CREATED)
+        return Response({**out_serializer.data, 'my_otp': my_code}, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    def my_code(self, request, pk=None):
+        """
+        Issue the requesting party a fresh code and return it once. Used the first
+        time a party opens their code, and again if they lose it (the old one stops
+        working). get_object() already 404s for anyone outside the trade.
+        """
+        transaction = self.get_object()
+        code = transaction.issue_code(transaction.party_of(request.user))
+        if code is None:
+            return Response({"error": f"Transaction is already {transaction.status}."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"code": code}, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['get'])
     def for_context(self, request):

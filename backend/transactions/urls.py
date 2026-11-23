@@ -26,6 +26,10 @@ urlpatterns = [
         'post': 'cancel'
     }), name='transaction-cancel'),
 
+    re_path(r'^(?P<pk>[0-9]+)/my_code/?$', TransactionViewSet.as_view({
+        'post': 'my_code'
+    }), name='transaction-my-code'),
+
     # Single Transaction Detail (read-only; changes go through verify_otp/cancel)
     re_path(r'^(?P<pk>[0-9]+)/?$', TransactionViewSet.as_view({
         'get': 'retrieve',

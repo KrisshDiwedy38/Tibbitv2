@@ -18,7 +18,8 @@ class TransactionOTPTestCase(TestCase):
         self.transaction = Transaction.objects.create(seller=self.seller, buyer=self.buyer, listing=self.listing, agreed_price=500.0)
 
     def test_dual_otp_verification(self):
-        seller_otp, buyer_otp = self.transaction.generate_otps()
+        seller_otp = self.transaction.issue_code('seller')
+        buyer_otp = self.transaction.issue_code('buyer')
         self.assertIsNotNone(seller_otp)
         self.assertIsNotNone(buyer_otp)
         
@@ -50,7 +51,7 @@ class TransactionOTPTestCase(TestCase):
         # email-OTP flow — an unlimited number of guesses against a 6-digit
         # code let one party confirm the exchange without the other party
         # ever reading their code aloud.
-        seller_otp, _ = self.transaction.generate_otps()
+        seller_otp = self.transaction.issue_code('seller')
         wrong = '000000' if seller_otp != '000000' else '111111'
 
         for _ in range(5):
