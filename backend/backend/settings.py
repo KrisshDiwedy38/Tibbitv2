@@ -9,7 +9,6 @@ https://docs.djangoproject.com/en/5.0/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.0/ref/settings/
 """
-import psycopg2
 import os
 from dotenv import load_dotenv
 from pathlib import Path
@@ -40,7 +39,6 @@ CORS_ALLOW_ALL_ORIGINS = False
 CORS_ALLOW_CREDENTIALS = True
 
 # Security headers (production)
-SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
 SECURE_HSTS_SECONDS = 31536000  # 1 year
@@ -120,7 +118,8 @@ DATABASES = {
         'HOST': DB_HOST,
         'PORT': DB_PORT,
         'OPTIONS': {
-            'sslmode': 'require',
+            # CI's throwaway Postgres has no TLS; production always defaults to require.
+            'sslmode': os.environ.get('DB_SSLMODE', 'require'),
         },
         # Reuse the connection (incl. its TLS handshake to the remote Supabase
         # pooler) across requests handled by the same warm serverless instance,

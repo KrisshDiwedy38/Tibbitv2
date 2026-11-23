@@ -1,0 +1,60 @@
+name: Backend tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tibbit
+          POSTGRES_PASSWORD: tibbit
+          POSTGRES_DB: tibbit
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tibbit"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Throwaway values for the CI-only database; no real secrets live here.
+      SECRET_KEY: ci-only-not-a-secret
+      # DEBUG=True only so SECURE_SSL_REDIRECT is off for the plain-HTTP test client.
+      # Django's test runner still forces settings.DEBUG=False while tests run.
+      DEBUG: "True"
+      DB_Name: tibbit
+      DB_User: tibbit
+      DB_Pass: tibbit
+      DB_Host: localhost
+      DB_Port: "5432"
+      DB_SSLMODE: disable
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check for missing migrations
+        working-directory: backend
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run tests
+        working-directory: backend
+        run: python manage.py test --noinput

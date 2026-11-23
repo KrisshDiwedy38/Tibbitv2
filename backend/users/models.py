@@ -105,12 +105,10 @@ class CustomUser(AbstractUser):
 
    @property
    def reputation_score(self):
-      """Calculates average rating from reviews"""
-      reviews = self.reviews_received.all()
-      if reviews.exists():
-         from django.db.models import Avg
-         return round(reviews.aggregate(Avg('rating'))['rating__avg'], 2)
-      return None
+      """Average rating from reviews received; 0.0 when there are none yet."""
+      from django.db.models import Avg
+      avg = self.reviews_received.aggregate(Avg('rating'))['rating__avg']
+      return round(avg, 2) if avg is not None else 0.0
 
    def save(self, *args, **kwargs):
       """

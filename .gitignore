@@ -47,3 +47,7 @@ yarn-error.log*
 
 # Tibbit TODO List
 TibbitToDo.txt
+# Scratch / local-only files
+scratch/
+scratch_*.py
+screen.html
