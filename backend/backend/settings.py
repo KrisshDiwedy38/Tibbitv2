@@ -231,12 +231,55 @@ REST_FRAMEWORK = {
    'DEFAULT_THROTTLE_CLASSES': [
        'rest_framework.throttling.AnonRateThrottle',
        'rest_framework.throttling.UserRateThrottle',
+       # Only applies to views that set throttle_scope (the auth endpoints).
+       'rest_framework.throttling.ScopedRateThrottle',
    ],
    'DEFAULT_THROTTLE_RATES': {
        'anon': '10/minute',
        'user': '100/minute',
-   }
+       # Tighter limits where guessing is the attack: passwords and 6-digit codes.
+       'login': '5/minute',
+       'register': '5/minute',
+       'otp_verify': '5/minute',
+       'otp_resend': '5/minute',
+       'password_reset': '5/minute',
+   },
+   # Client IP for anonymous throttling = the last X-Forwarded-For entry, the one
+   # added by the platform's proxy (Vercel / Render). Without this, DRF trusts the
+   # whole header, and a client could fake a new IP on every request.
+   'NUM_PROXIES': 1,
 }
+
+# Throttle counters (and later the WebSocket tickets) need one store shared by
+# every server instance. Vercel runs many instances, each with its own memory, so
+# the default in-process cache let each one count to 100 separately.
+REDIS_URL = os.environ.get('REDIS_URL')
+# Verify Upstash's TLS certificate against certifi's CA bundle rather than the OS
+# store: some Windows machines carry an expired root that fails the handshake.
+# certifi is already installed (a dependency of requests).
+REDIS_SSL_KWARGS = {}
+if REDIS_URL and REDIS_URL.startswith('rediss://'):
+    import certifi
+    REDIS_SSL_KWARGS = {'ssl_ca_certs': certifi.where()}
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django_redis.cache.RedisCache',
+            'LOCATION': REDIS_URL,
+            'OPTIONS': {
+                'CLIENT_CLASS': 'django_redis.client.DefaultClient',
+                # If Redis is down, cache calls return nothing instead of raising:
+                # rate limits fail open (the OTP attempt caps are in Postgres, so
+                # they still hold) rather than taking the whole API down.
+                'IGNORE_EXCEPTIONS': True,
+                'SOCKET_CONNECT_TIMEOUT': 2,
+                'SOCKET_TIMEOUT': 2,
+                'CONNECTION_POOL_KWARGS': REDIS_SSL_KWARGS,
+            },
+        }
+    }
+    DJANGO_REDIS_LOG_IGNORED_EXCEPTIONS = True
+# Without REDIS_URL (local dev, tests) Django's default in-memory cache is used.
 
 SIMPLE_JWT = {
    'ACCESS_TOKEN_LIFETIME' : timedelta(minutes=15),

@@ -40,6 +40,7 @@ class UniversityListView(APIView):
 
 class RegistrationView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'register'
     
     def post(self, request):
         serializer = RegistrationSerializer(data=request.data)
@@ -53,6 +54,7 @@ class RegistrationView(APIView):
 
 class OTPVerifyView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'otp_verify'
 
     def post(self, request):
         serializer = OTPVerifySerializer(data=request.data)
@@ -101,6 +103,7 @@ class OTPVerifyView(APIView):
 
 class ResendOTPView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'otp_resend'
 
     def post(self, request):
         serializer = ResendOTPSerializer(data=request.data)
@@ -113,6 +116,7 @@ class ResendOTPView(APIView):
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'login'
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
@@ -149,6 +153,7 @@ class LoginView(APIView):
 
 class PasswordResetRequestView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'otp_resend'
 
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
@@ -162,6 +167,7 @@ class PasswordResetRequestView(APIView):
 
 class PasswordResetConfirmView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'password_reset'
 
     def post(self, request):
         serializer = PasswordResetConfirmSerializer(data=request.data)
