@@ -196,6 +196,11 @@ export default function ProfilePage() {
           <span className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">
             Reputation Score
           </span>
+          {!!user?.no_show_count && (
+            <p className="mt-1 text-[11px] font-bold text-error uppercase tracking-wider">
+              {user.no_show_count} {user.no_show_count === 1 ? 'No-Show' : 'No-Shows'} (lowers your score)
+            </p>
+          )}
         </div>
       </div>
 

@@ -1,5 +1,7 @@
 from django.db import models, transaction as db_transaction
+from django.db.models import F, Q
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 from datetime import timedelta
 from backend.otp import check_code, hash_code, new_code
@@ -16,10 +18,17 @@ class Transaction(models.Model):
       ('completed', 'Completed'),      # Both OTPs verified
       ('cancelled', 'Cancelled'),      # Either party cancelled
       ('disputed', 'Disputed'),        # Issue reported
+      ('no_show', 'No-show'),          # One party reported the other never turned up
+      ('expired', 'Expired'),          # Went stale without a handoff; frees the reserved stock
    ]
-   
+
    MAX_OTP_ATTEMPTS = 5
    OTP_VALID_FOR = timedelta(hours=24)
+   # A no-show can be reported this long after the agreed meetup time...
+   NO_SHOW_GRACE = timedelta(minutes=30)
+   # ...and a pending trade goes stale (expires) this long after it, or after
+   # creation for older trades that have no meetup time.
+   STALE_AFTER = timedelta(hours=24)
 
    # Parties involved
    seller = models.ForeignKey(
@@ -66,7 +75,20 @@ class Transaction(models.Model):
    
    # Notes
    notes = models.TextField(blank=True, null=True)
-   
+
+   # Agreed meetup time. Required for new trades (null only on older rows).
+   meetup_at = models.DateTimeField(blank=True, null=True)
+
+   # Who reported the no-show (the other party is the one who didn't turn up).
+   no_show_reported_by = models.ForeignKey(
+      settings.AUTH_USER_MODEL,
+      on_delete=models.SET_NULL,
+      null=True,
+      blank=True,
+      related_name='+'
+   )
+   no_show_reported_at = models.DateTimeField(blank=True, null=True)
+
    # Timestamps
    created_at = models.DateTimeField(auto_now_add=True)
    completed_at = models.DateTimeField(blank=True, null=True)
@@ -212,7 +234,71 @@ class Transaction(models.Model):
             success, message = True, "Transaction cancelled successfully."
       self.refresh_from_db()
       return success, message
-   
+
+   def stale_at(self):
+      """When this trade expires if it is still pending."""
+      return (self.meetup_at or self.created_at) + self.STALE_AFTER
+
+   def no_show_problem(self, reporter, now=None):
+      """Why `reporter` can't report a no-show right now, or None if they can."""
+      now = now or timezone.now()
+      if self.party_of(reporter) is None:
+         return "You are not part of this trade."
+      if self.status != 'pending':
+         return f"Transaction is already {self.status}."
+      if not self.meetup_at:
+         return "This trade has no meetup time, so a no-show can't be reported."
+      if now < self.meetup_at + self.NO_SHOW_GRACE:
+         return "You can report a no-show 30 minutes after the meetup time."
+      if now >= self.stale_at():
+         return "This trade has expired."
+      # A verified code means the two of them met in person, so neither can
+      # claim the other never showed up.
+      if self.seller_verified or self.buyer_verified:
+         return "A code was already verified, so the meetup happened. Cancel the trade instead."
+      return None
+
+   def report_no_show(self, reporter):
+      """
+      The party who turned up reports that the other didn't. Closes the trade
+      (which releases the reserved stock) and adds one to the absent party's
+      no_show_count. Returns (success, message).
+      """
+      with db_transaction.atomic():
+         trade = Transaction.objects.select_for_update().get(pk=self.pk)
+         problem = trade.no_show_problem(reporter)
+         if problem:
+            success, message = False, problem
+         else:
+            trade.status = 'no_show'
+            trade.no_show_reported_by = reporter
+            trade.no_show_reported_at = timezone.now()
+            trade.save(update_fields=['status', 'no_show_reported_by', 'no_show_reported_at'])
+            absent_id = trade.buyer_id if reporter.pk == trade.seller_id else trade.seller_id
+            # F() does the +1 inside the UPDATE statement, so concurrent reports
+            # against the same user (on different trades) can't overwrite each other.
+            get_user_model().objects.filter(pk=absent_id).update(no_show_count=F('no_show_count') + 1)
+            success, message = True, "No-show reported. The trade is closed and the item is available again."
+      self.refresh_from_db()
+      return success, message
+
+   @classmethod
+   def expire_stale(cls, queryset=None):
+      """
+      Mark pending trades past stale_at() as expired, which releases the stock
+      they were holding. Returns how many were expired.
+      """
+      now = timezone.now()
+      stale = (
+         Q(meetup_at__isnull=False, meetup_at__lt=now - cls.STALE_AFTER)
+         | Q(meetup_at__isnull=True, created_at__lt=now - cls.STALE_AFTER)
+      )
+      queryset = cls.objects.all() if queryset is None else queryset
+      # One UPDATE ... WHERE status = 'pending'. If a trade is being completed at
+      # the same moment, its row lock makes this wait, and Postgres re-checks the
+      # WHERE afterwards, so a trade that just completed is never overwritten.
+      return queryset.filter(stale, status='pending').update(status='expired', cancelled_at=now)
+
    def is_completed(self):
       """Check if transaction is completed"""
       return self.status == 'completed'

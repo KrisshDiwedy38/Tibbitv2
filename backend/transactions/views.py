@@ -1,7 +1,12 @@
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError
+from django.conf import settings
+from django.db import transaction as db_transaction
 from django.db.models import Q
+from django.utils.crypto import constant_time_compare
+from listings.models import Listings
 from .models import Transaction, Review
 from .serializers import (
     TransactionSerializer,
@@ -46,13 +51,59 @@ class TransactionViewSet(viewsets.ModelViewSet):
             seller = listing.seller
             buyer = request.user
 
-        transaction = serializer.save(buyer=buyer, seller=seller)
+        with db_transaction.atomic():
+            # Lock the listing so two people starting trades at the same moment
+            # can't both see a free unit. Lock order matches verify (trade rows
+            # are only created here, the listing is the one row locked).
+            listing = Listings.objects.select_for_update().get(pk=listing.pk)
+            # Stale pending trades stop holding stock as soon as anyone looks.
+            Transaction.expire_stale(Transaction.objects.filter(listing=listing))
+            pending = Transaction.objects.filter(listing=listing, status='pending')
+
+            # Re-checked under the lock: the serializer's checks ran before it,
+            # so a double tap could otherwise create two trades.
+            if listing.status != 'active':
+                raise ValidationError({"listing": "This listing is no longer available for a new trade."})
+            if pending.filter(buyer=buyer, seller=seller).exists():
+                raise ValidationError("There's already an active trade for this listing between you two.")
+            # Each pending trade reserves one unit until it completes, is
+            # cancelled, is reported as a no-show, or expires.
+            if pending.count() >= listing.quantity:
+                raise ValidationError({"listing": "Every unit is reserved by a pending trade right now. Try again later."})
+
+            transaction = serializer.save(buyer=buyer, seller=seller)
         # Only the creator's code exists yet; it is returned here once and never
         # again. The other party gets theirs from the my_code action.
         my_code = transaction.issue_code(transaction.party_of(request.user))
 
         out_serializer = TransactionSerializer(transaction, context={'request': request})
         return Response({**out_serializer.data, 'my_otp': my_code}, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    def report_no_show(self, request, pk=None):
+        """The party who turned up reports that the other didn't (rules in Transaction.no_show_problem)."""
+        transaction = self.get_object()
+        success, message = transaction.report_no_show(request.user)
+        if not success:
+            return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            "message": message,
+            "transaction": TransactionSerializer(transaction, context={'request': request}).data,
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get', 'post'])
+    def expire_stale(self, request):
+        # Open to anonymous callers: see the as_view() overrides in urls.py.
+        """
+        Called by Vercel Cron (GET, "Authorization: Bearer <CRON_SECRET>") to
+        expire stale pending trades in bulk. Trade creation already expires them
+        lazily per listing; this catches the rest. 404 without the right secret,
+        so the endpoint doesn't advertise itself.
+        """
+        secret = settings.CRON_SECRET
+        if not secret or not constant_time_compare(request.headers.get('Authorization', ''), f'Bearer {secret}'):
+            return Response({"error": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"expired": Transaction.expire_stale()}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
     def my_code(self, request, pk=None):

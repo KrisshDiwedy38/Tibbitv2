@@ -64,6 +64,7 @@ interface PublicUserProfile {
   graduation_year: number | null;
   reputation_score: string | number;
   reviews_count: number;
+  no_show_count: number;
   reviews: ReviewItem[];
   listings: ListingItem[];
   member_since: string;
@@ -228,6 +229,11 @@ export default function PublicUserProfilePage() {
             <p className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">
               {profile.reviews_count} Verified {profile.reviews_count === 1 ? 'Review' : 'Reviews'}
             </p>
+            {profile.no_show_count > 0 && (
+              <p className="text-[11px] font-bold text-error uppercase tracking-wider">
+                {profile.no_show_count} {profile.no_show_count === 1 ? 'No-Show' : 'No-Shows'}
+              </p>
+            )}
           </div>
 
           {!isMe && (

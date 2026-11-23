@@ -78,6 +78,11 @@ class CustomUser(AbstractUser):
    otp_window_start = models.DateTimeField(blank=True, null=True)
    otp_send_count = models.PositiveSmallIntegerField(default=0)
 
+   # Trades where the other party reported this user didn't turn up (see
+   # Transaction.report_no_show). Lowers reputation_score and, at
+   # settings.NO_SHOW_TRADE_BLOCK_THRESHOLD, blocks starting new trades.
+   no_show_count = models.PositiveIntegerField(default=0)
+
    #Profile Fields
    phone_number = models.CharField(max_length=15, blank=True, null=True)
    profile_picture = models.ImageField(
@@ -116,10 +121,18 @@ class CustomUser(AbstractUser):
 
    @property
    def reputation_score(self):
-      """Average rating from reviews received; 0.0 when there are none yet."""
+      """
+      Average rating from reviews received (0.0 with none yet), minus
+      settings.NO_SHOW_REPUTATION_PENALTY per reported no-show, never below 0.
+      """
       from django.db.models import Avg
-      avg = self.reviews_received.aggregate(Avg('rating'))['rating__avg']
-      return round(avg, 2) if avg is not None else 0.0
+      avg = self.reviews_received.aggregate(Avg('rating'))['rating__avg'] or 0.0
+      penalty = self.no_show_count * settings.NO_SHOW_REPUTATION_PENALTY
+      return round(max(0.0, avg - penalty), 2)
+
+   @property
+   def blocked_from_trading(self):
+      return self.no_show_count >= settings.NO_SHOW_TRADE_BLOCK_THRESHOLD
 
    def save(self, *args, **kwargs):
       """

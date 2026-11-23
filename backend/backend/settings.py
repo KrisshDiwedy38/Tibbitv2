@@ -222,6 +222,14 @@ OTP_MAX_ATTEMPTS = 5
 OTP_WINDOW_MINUTES = 60
 OTP_MAX_SENDS_PER_WINDOW = 3
 
+# No-show protection (transactions.Transaction.report_no_show)
+NO_SHOW_REPUTATION_PENALTY = 0.5     # stars off reputation_score per no-show
+NO_SHOW_TRADE_BLOCK_THRESHOLD = 3    # this many no-shows blocks starting new trades
+
+# Shared secret for the stale-trade expiry endpoint. Vercel Cron sends it as
+# "Authorization: Bearer <CRON_SECRET>". Empty = the endpoint refuses everything.
+CRON_SECRET = os.environ.get('CRON_SECRET', '')
+
 REST_FRAMEWORK = {
    'DEFAULT_AUTHENTICATION_CLASSES' : ['users.authentication.CookieJWTAuthentication'],
    'DEFAULT_PERMISSION_CLASSES' : ['rest_framework.permissions.IsAuthenticated'],

@@ -250,6 +250,7 @@ class UserProfileView(APIView):
         data["email"] = user.email
         data["university"] = user.university.name if user.university else None
         data["reputation_score"] = user.reputation_score
+        data["no_show_count"] = user.no_show_count
         return Response(data, status=status.HTTP_200_OK)
 
     def put(self, request):

@@ -239,7 +239,7 @@ class PublicUserProfileSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'username', 'name', 'first_name', 'last_name', 'avatar', 'university',
             'bio', 'graduation_year', 'reputation_score', 'reviews_count',
-            'reviews', 'listings', 'member_since'
+            'no_show_count', 'reviews', 'listings', 'member_since'
         ]
 
     def get_name(self, obj):

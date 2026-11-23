@@ -100,7 +100,10 @@ interface TransactionData {
   listing_title: string;
   listing_image: string | null;
   agreed_price: string;
-  status: 'pending' | 'completed' | 'cancelled' | 'disputed';
+  status: 'pending' | 'completed' | 'cancelled' | 'disputed' | 'no_show' | 'expired';
+  meetup_at: string | null;
+  can_report_no_show: boolean;
+  no_show_reported_by: number | null;
   seller_verified: boolean;
   buyer_verified: boolean;
   i_verified: boolean;
@@ -110,6 +113,21 @@ interface TransactionData {
   has_reviewed: boolean;
   created_at: string;
   completed_at: string | null;
+}
+
+// "YYYY-MM-DDTHH:mm" in local time, the format <input type="datetime-local"> uses.
+function toLocalInputValue(date: Date) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function closedTradeMessage(trade: TransactionData, myId?: number) {
+  if (trade.status === "expired") return "Trade expired without a handoff.";
+  if (trade.status === "no_show") {
+    return trade.no_show_reported_by === myId
+      ? "You reported a no-show. The trade is closed."
+      : "This trade was closed: you were reported as not turning up.";
+  }
+  return "Trade was cancelled before verification.";
 }
 
 function MessagesContent() {
@@ -147,6 +165,10 @@ function MessagesContent() {
   // trade id so a code is never displayed against a different trade.
   const [myCode, setMyCode] = useState<{ tradeId: number; code: string } | null>(null);
   const [isFetchingCode, setIsFetchingCode] = useState(false);
+  // Agreed meetup time for a new trade (required by the API); defaults to an hour from now.
+  const [meetupAt, setMeetupAt] = useState(() => toLocalInputValue(new Date(Date.now() + 60 * 60 * 1000)));
+  const [isNoShowConfirmOpen, setIsNoShowConfirmOpen] = useState(false);
+  const [isReportingNoShow, setIsReportingNoShow] = useState(false);
 
   // Delete conversation
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
@@ -400,7 +422,8 @@ function MessagesContent() {
       const res = await api.post("/api/transactions/", {
         listing: selectedConversation.context_details.id,
         buyer: isSeller ? selectedConversation.other_user.id : undefined,
-        agreed_price: selectedConversation.context_details.price || "0"
+        agreed_price: selectedConversation.context_details.price || "0",
+        meetup_at: meetupAt ? new Date(meetupAt).toISOString() : undefined
       });
 
       // The create response already carries the full transaction shape —
@@ -493,6 +516,35 @@ function MessagesContent() {
       setIsFetchingCode(false);
     }
   };
+
+  // The party who turned up reports that the other didn't (allowed from 30 min after the meetup).
+  const handleReportNoShow = async () => {
+    if (!activeTransaction || isReportingNoShow) return;
+    setIsReportingNoShow(true);
+    setTradeActionError(null);
+    try {
+      const res = await api.post(`/api/transactions/${activeTransaction.id}/report_no_show/`);
+      setActiveTransaction(res.data.transaction);
+    } catch (err: any) {
+      setTradeActionError(extractDRFError(err?.response?.data));
+    } finally {
+      setIsNoShowConfirmOpen(false);
+      setIsReportingNoShow(false);
+    }
+  };
+
+  const meetupInput = (
+    <label className="flex items-center gap-1.5 text-[11px] font-bold text-on-surface-variant shrink-0">
+      Meetup
+      <input
+        type="datetime-local"
+        value={meetupAt}
+        min={toLocalInputValue(new Date())}
+        onChange={(e) => setMeetupAt(e.target.value)}
+        className="bg-surface border border-outline-variant/50 rounded-lg px-2 py-1 text-xs text-on-surface"
+      />
+    </label>
+  );
 
   const handleCopyOtp = async (otp: string) => {
     try {
@@ -766,6 +818,12 @@ function MessagesContent() {
                             </span>
                           </div>
 
+                          {activeTransaction.meetup_at && (
+                            <p className="text-xs font-bold text-on-surface">
+                              Meetup: {new Date(activeTransaction.meetup_at).toLocaleString()}
+                            </p>
+                          )}
+
                           <p className="text-xs text-on-surface-variant">
                             Share your code in person during meetup to verify the handoff:
                           </p>
@@ -821,6 +879,15 @@ function MessagesContent() {
                               Enter {partnerFirstName}'s Code
                             </button>
                           )}
+                          {activeTransaction.can_report_no_show && (
+                            <button
+                              onClick={() => setIsNoShowConfirmOpen(true)}
+                              disabled={isReportingNoShow}
+                              className="flex items-center gap-1.5 px-3 py-2.5 bg-surface text-error border-2 border-error/40 rounded-xl font-black text-xs uppercase tracking-tight hover:bg-error/10 transition-all cursor-pointer disabled:opacity-50"
+                            >
+                              Report No-Show
+                            </button>
+                          )}
                           <button
                             onClick={() => setIsCancelConfirmOpen(true)}
                             disabled={isCancellingTrade}
@@ -857,14 +924,16 @@ function MessagesContent() {
                           </span>
                         )}
                       </div>
-                    ) : activeTransaction.status === 'cancelled' ? (
-                      /* Cancelled Transaction Bar */
-                      <div className="flex items-center justify-between gap-3 bg-error/10 border-2 border-error/30 rounded-2xl p-3 sm:p-4">
+                    ) : ['cancelled', 'no_show', 'expired'].includes(activeTransaction.status) ? (
+                      /* Closed Transaction Bar (cancelled / no-show / expired) */
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-error/10 border-2 border-error/30 rounded-2xl p-3 sm:p-4">
                         <div className="flex items-center gap-2 text-error font-bold text-xs">
                           <XCircle className="w-5 h-5" />
-                          <span>Trade was cancelled before verification.</span>
+                          <span>{closedTradeMessage(activeTransaction, user?.id)}</span>
                         </div>
 
+                        <div className="flex items-center gap-2 self-end sm:self-center">
+                        {meetupInput}
                         <button
                           onClick={handleInitiateTrade}
                           disabled={isInitiatingTrade}
@@ -879,6 +948,7 @@ function MessagesContent() {
                             </>
                           )}
                         </button>
+                        </div>
                       </div>
                     ) : null
                   ) : (
@@ -889,6 +959,7 @@ function MessagesContent() {
                         <span>Ready to meet? Lock in a safe on-campus exchange with 6-digit OTP verification.</span>
                       </div>
 
+                      {meetupInput}
                       <button
                         onClick={handleInitiateTrade}
                         disabled={isInitiatingTrade}
@@ -1041,6 +1112,18 @@ function MessagesContent() {
       {/* Layer 5 Modals */}
       {selectedConversation && activeTransaction && (
         <>
+          <ConfirmModal
+            isOpen={isNoShowConfirmOpen}
+            onClose={() => setIsNoShowConfirmOpen(false)}
+            onConfirm={handleReportNoShow}
+            title="Report a no-show"
+            message={`Report that ${partnerName} didn't turn up? The trade closes and it counts against their profile. Only report if you were at the meetup and they never came.`}
+            confirmLabel="Report No-Show"
+            cancelLabel="Back"
+            variant="danger"
+            isLoading={isReportingNoShow}
+          />
+
           <VerifyExchangeModal
             isOpen={isVerifyModalOpen}
             onClose={() => setIsVerifyModalOpen(false)}

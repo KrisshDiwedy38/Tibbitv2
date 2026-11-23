@@ -6,6 +6,11 @@ from users.models import CustomUser, University
 from transactions.models import Transaction, Review
 from listings.models import Category, Listings
 
+
+def _meetup():
+    """A valid meetup time for trade-creation requests (now required)."""
+    return (timezone.now() + timedelta(hours=2)).isoformat()
+
 class TransactionOTPTestCase(TestCase):
     def setUp(self):
         self.uni = University.objects.create(name='Test Uni', email_domain='test.edu')
@@ -115,22 +120,22 @@ class InitiateTradeAPITestCase(APITestCase):
     def test_buyer_can_initiate_on_product_and_service(self):
         for listing in (self.product, self.service):
             resp = self._client_for(self.buyer).post('/api/transactions/', {
-                'listing': listing.id, 'agreed_price': str(listing.price)
+                'listing': listing.id, 'agreed_price': str(listing.price), 'meetup_at': _meetup()
             }, format='json')
             self.assertEqual(resp.status_code, 201, resp.data)
 
     def test_seller_can_initiate_with_explicit_buyer(self):
         resp = self._client_for(self.seller).post('/api/transactions/', {
-            'listing': self.product.id, 'agreed_price': '100.00', 'buyer': self.buyer.id
+            'listing': self.product.id, 'agreed_price': '100.00', 'buyer': self.buyer.id, 'meetup_at': _meetup()
         }, format='json')
         self.assertEqual(resp.status_code, 201, resp.data)
 
     def test_duplicate_pending_trade_is_blocked(self):
         self._client_for(self.buyer).post('/api/transactions/', {
-            'listing': self.product.id, 'agreed_price': '100.00'
+            'listing': self.product.id, 'agreed_price': '100.00', 'meetup_at': _meetup()
         }, format='json')
         resp = self._client_for(self.buyer).post('/api/transactions/', {
-            'listing': self.product.id, 'agreed_price': '100.00'
+            'listing': self.product.id, 'agreed_price': '100.00', 'meetup_at': _meetup()
         }, format='json')
         self.assertEqual(resp.status_code, 400)
 
@@ -138,7 +143,7 @@ class InitiateTradeAPITestCase(APITestCase):
         self.product.status = 'sold'
         self.product.save(update_fields=['status'])
         resp = self._client_for(self.buyer).post('/api/transactions/', {
-            'listing': self.product.id, 'agreed_price': '100.00'
+            'listing': self.product.id, 'agreed_price': '100.00', 'meetup_at': _meetup()
         }, format='json')
         self.assertEqual(resp.status_code, 400)
 
@@ -148,6 +153,6 @@ class InitiateTradeAPITestCase(APITestCase):
         # this 404s, Django's APPEND_SLASH redirects back to the slash version,
         # Vercel strips it again, and the browser sees net::ERR_TOO_MANY_REDIRECTS.
         resp = self._client_for(self.buyer).post('/api/transactions', {
-            'listing': self.product.id, 'agreed_price': str(self.product.price)
+            'listing': self.product.id, 'agreed_price': str(self.product.price), 'meetup_at': _meetup()
         }, format='json')
         self.assertEqual(resp.status_code, 201, resp.data)
