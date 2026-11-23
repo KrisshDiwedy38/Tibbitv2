@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, transaction as db_transaction
 from django.conf import settings
 from django.utils import timezone
 from datetime import timedelta
@@ -18,6 +18,9 @@ class Transaction(models.Model):
       ('disputed', 'Disputed'),        # Issue reported
    ]
    
+   MAX_OTP_ATTEMPTS = 5
+   OTP_VALID_FOR = timedelta(hours=24)
+
    # Parties involved
    seller = models.ForeignKey(
       settings.AUTH_USER_MODEL,
@@ -107,105 +110,90 @@ class Transaction(models.Model):
       self.save()
       return self.seller_otp, self.buyer_otp
    
-   def is_seller_otp_valid(self):
-      """Check if seller OTP is still valid (24 hours)"""
-      if not self.seller_otp_created_at:
-         return False
-      expiry_time = timedelta(hours=24)
-      return timezone.now() - self.seller_otp_created_at < expiry_time
-   
-   def is_buyer_otp_valid(self):
-      """Check if buyer OTP is still valid (24 hours)"""
-      if not self.buyer_otp_created_at:
-         return False
-      expiry_time = timedelta(hours=24)
-      return timezone.now() - self.buyer_otp_created_at < expiry_time
-   
+   def _otp_still_valid(self, created_at):
+      """A trade code is valid for OTP_VALID_FOR after it was generated."""
+      return bool(created_at) and timezone.now() - created_at < self.OTP_VALID_FOR
+
    def verify_seller_otp(self, entered_otp):
-      """
-      Verify seller's OTP (entered by buyer)
-      Returns (success: bool, message: str)
-      """
-      if not self.seller_otp:
-         return False, "No OTP found for seller."
-
-      if self.seller_verified:
-         return True, "Seller is already verified."
-
-      if self.seller_otp_attempts >= 5:
-         return False, "Too many failed attempts. Cancel and start a new trade to get fresh codes."
-
-      if not self.is_seller_otp_valid():
-         return False, "Seller OTP has expired."
-
-      if not secrets.compare_digest(self.seller_otp, entered_otp):
-         self.seller_otp_attempts += 1
-         self.save(update_fields=['seller_otp_attempts'])
-         return False, f"Invalid seller OTP. {5 - self.seller_otp_attempts} attempts remaining."
-
-      # Mark seller as verified
-      self.seller_verified = True
-      self.seller_verified_at = timezone.now()
-      self.save()
-
-      # Check if both parties verified
-      self._check_completion()
-
-      return True, "Seller verified successfully!"
+      """Buyer enters the seller's code. Returns (success, message)."""
+      return self._verify_party_otp('seller', entered_otp)
 
    def verify_buyer_otp(self, entered_otp):
-      """
-      Verify buyer's OTP (entered by seller)
-      Returns (success: bool, message: str)
-      """
-      if not self.buyer_otp:
-         return False, "No OTP found for buyer."
+      """Seller enters the buyer's code. Returns (success, message)."""
+      return self._verify_party_otp('buyer', entered_otp)
 
-      if self.buyer_verified:
-         return True, "Buyer is already verified."
+   def _verify_party_otp(self, party, entered_otp):
+      # Lock the trade row so concurrent requests (a double tap, or both parties
+      # at the same moment) run one after another: every wrong guess is counted,
+      # so parallel guesses can't get past the attempt cap, and completion plus
+      # the stock reduction happen exactly once.
+      with db_transaction.atomic():
+         trade = Transaction.objects.select_for_update().get(pk=self.pk)
+         result = trade._apply_party_otp(party, entered_otp)
+      self.refresh_from_db()
+      return result
 
-      if self.buyer_otp_attempts >= 5:
+   def _apply_party_otp(self, party, entered_otp):
+      """Runs on the locked row. party is 'seller' or 'buyer': whose code is being checked."""
+      label = party.capitalize()
+
+      # The guard lives here, not in the view, so no caller can verify a
+      # cancelled or completed trade.
+      if self.status != 'pending':
+         return False, f"Transaction is already {self.status}."
+
+      stored_otp = getattr(self, f'{party}_otp')
+      if not stored_otp:
+         return False, f"No OTP found for {party}."
+
+      if getattr(self, f'{party}_verified'):
+         return True, f"{label} is already verified."
+
+      attempts = getattr(self, f'{party}_otp_attempts')
+      if attempts >= self.MAX_OTP_ATTEMPTS:
          return False, "Too many failed attempts. Cancel and start a new trade to get fresh codes."
 
-      if not self.is_buyer_otp_valid():
-         return False, "Buyer OTP has expired."
+      if not self._otp_still_valid(getattr(self, f'{party}_otp_created_at')):
+         return False, f"{label} OTP has expired."
 
-      if not secrets.compare_digest(self.buyer_otp, entered_otp):
-         self.buyer_otp_attempts += 1
-         self.save(update_fields=['buyer_otp_attempts'])
-         return False, f"Invalid buyer OTP. {5 - self.buyer_otp_attempts} attempts remaining."
+      if not secrets.compare_digest(stored_otp, entered_otp):
+         attempts += 1
+         setattr(self, f'{party}_otp_attempts', attempts)
+         self.save(update_fields=[f'{party}_otp_attempts'])
+         return False, f"Invalid {party} OTP. {self.MAX_OTP_ATTEMPTS - attempts} attempts remaining."
 
-      # Mark buyer as verified
-      self.buyer_verified = True
-      self.buyer_verified_at = timezone.now()
-      self.save()
+      now = timezone.now()
+      setattr(self, f'{party}_verified', True)
+      setattr(self, f'{party}_verified_at', now)
+      changed = [f'{party}_verified', f'{party}_verified_at']
 
-      # Check if both parties verified
-      self._check_completion()
-
-      return True, "Buyer verified successfully!"
-   
-   def _check_completion(self):
-      """Internal method to check if transaction is complete"""
       if self.seller_verified and self.buyer_verified:
          self.status = 'completed'
-         self.completed_at = timezone.now()
-         
-         # Reduce remaining stock/slots; only marks sold/booked out at zero
-         if self.listing:
-               self.listing.reduce_quantity()
-         
-         self.save()
-   
+         self.completed_at = now
+         changed += ['status', 'completed_at']
+         # Lock the listing too, so two trades finishing at once can't both read
+         # the same quantity and oversell. Lock order is always trade, then listing.
+         listing = Listings.objects.select_for_update().filter(pk=self.listing_id).first()
+         if listing:
+            listing.reduce_quantity()
+
+      self.save(update_fields=changed)
+      return True, f"{label} verified successfully!"
+
    def cancel(self, cancelled_by):
-      """
-      Cancel the transaction
-      cancelled_by: User instance who cancelled
-      """
-      self.status = 'cancelled'
-      self.cancelled_at = timezone.now()
-      self.notes = f"Cancelled by {cancelled_by.email} at {timezone.now()}"
-      self.save()
+      """Cancel a pending trade. Returns (success, message)."""
+      with db_transaction.atomic():
+         trade = Transaction.objects.select_for_update().get(pk=self.pk)
+         if trade.status != 'pending':
+            success, message = False, "Only pending transactions can be cancelled."
+         else:
+            trade.status = 'cancelled'
+            trade.cancelled_at = timezone.now()
+            trade.notes = f"Cancelled by {cancelled_by.email} at {trade.cancelled_at}"
+            trade.save(update_fields=['status', 'cancelled_at', 'notes'])
+            success, message = True, "Transaction cancelled successfully."
+      self.refresh_from_db()
+      return success, message
    
    def is_completed(self):
       """Check if transaction is completed"""
@@ -225,9 +213,12 @@ class Review(models.Model):
       (5, '5 Stars'),
    ]
    
+   # RESTRICT, not PROTECT: deleting a Transaction directly is refused while it has
+   # reviews, but deleting a user still works, because that delete cascades to the
+   # user's reviews and the trade in the same operation. PROTECT would block that too.
    transaction = models.ForeignKey(
       Transaction,
-      on_delete=models.CASCADE,
+      on_delete=models.RESTRICT,
       related_name='reviews'
    )
    reviewer = models.ForeignKey(

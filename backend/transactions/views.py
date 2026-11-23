@@ -12,6 +12,9 @@ from .serializers import (
 
 class TransactionViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
+    # A trade is only changed through its own actions (verify_otp, cancel). No
+    # PUT/PATCH/DELETE, so neither party can edit agreed_price or delete the record.
+    http_method_names = ['get', 'post', 'head', 'options']
 
     def get_queryset(self):
         user = self.request.user
@@ -45,9 +48,6 @@ class TransactionViewSet(viewsets.ModelViewSet):
 
         transaction = serializer.save(buyer=buyer, seller=seller)
         transaction.generate_otps()
-        
-        # Log DEV OTP to terminal for convenient local testing
-        print(f"[DEV TRADE OTP] Transaction #{transaction.id} | Seller OTP: {transaction.seller_otp} | Buyer OTP: {transaction.buyer_otp}")
 
         out_serializer = TransactionSerializer(transaction, context={'request': request})
         return Response(out_serializer.data, status=status.HTTP_201_CREATED)
@@ -90,9 +90,6 @@ class TransactionViewSet(viewsets.ModelViewSet):
         if request.user not in [transaction.buyer, transaction.seller]:
             return Response({"error": "You are not a party in this transaction."}, status=status.HTTP_403_FORBIDDEN)
 
-        if transaction.status != 'pending':
-            return Response({"error": f"Transaction is already {transaction.status}."}, status=status.HTTP_400_BAD_REQUEST)
-
         # If user is seller, verify buyer's OTP (entered by seller)
         if request.user == transaction.seller:
             success, message = transaction.verify_buyer_otp(entered_otp)
@@ -117,13 +114,13 @@ class TransactionViewSet(viewsets.ModelViewSet):
         if request.user not in [transaction.buyer, transaction.seller]:
             return Response({"error": "Not authorized."}, status=status.HTTP_403_FORBIDDEN)
         
-        if transaction.status != 'pending':
-            return Response({"error": "Only pending transactions can be cancelled."}, status=status.HTTP_400_BAD_REQUEST)
-            
-        transaction.cancel(cancelled_by=request.user)
+        success, message = transaction.cancel(cancelled_by=request.user)
+        if not success:
+            return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
+
         response_serializer = TransactionSerializer(transaction, context={'request': request})
         return Response({
-            "message": "Transaction cancelled successfully.",
+            "message": message,
             "transaction": response_serializer.data
         }, status=status.HTTP_200_OK)
 
@@ -131,6 +128,8 @@ class TransactionViewSet(viewsets.ModelViewSet):
 class ReviewViewSet(viewsets.ModelViewSet):
     serializer_class = ReviewSerializer
     permission_classes = [permissions.IsAuthenticated]
+    # Reviews are write-once: no editing or deleting after posting.
+    http_method_names = ['get', 'post', 'head', 'options']
 
     def get_queryset(self):
         queryset = Review.objects.all().select_related('transaction', 'reviewer', 'reviewee').order_by('-created_at')

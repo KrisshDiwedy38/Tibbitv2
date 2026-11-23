@@ -218,6 +218,10 @@ CHANNEL_LAYERS = {
 # OTP Settings 
 OTP_EXPIRY_MINUTES = 10
 OTP_MAX_ATTEMPTS = 5
+# One rolling window per user covers both limits: at most OTP_MAX_SENDS_PER_WINDOW
+# codes emailed, and OTP_MAX_ATTEMPTS wrong guesses, before the window runs out.
+OTP_WINDOW_MINUTES = 60
+OTP_MAX_SENDS_PER_WINDOW = 3
 
 REST_FRAMEWORK = {
    'DEFAULT_AUTHENTICATION_CLASSES' : ['users.authentication.CookieJWTAuthentication'],
@@ -262,6 +266,11 @@ LOGGING = {
       },
    },
 }
+
+if DEBUG:
+   # Local dev only: show users.models INFO logs (the [DEV OTP] line) in the console.
+   LOGGING['handlers']['console'] = {'class': 'logging.StreamHandler'}
+   LOGGING['loggers']['users'] = {'handlers': ['console'], 'level': 'INFO'}
 
 
 

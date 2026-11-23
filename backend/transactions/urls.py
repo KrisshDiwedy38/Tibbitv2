@@ -26,12 +26,9 @@ urlpatterns = [
         'post': 'cancel'
     }), name='transaction-cancel'),
 
-    # Single Transaction Detail
+    # Single Transaction Detail (read-only; changes go through verify_otp/cancel)
     re_path(r'^(?P<pk>[0-9]+)/?$', TransactionViewSet.as_view({
         'get': 'retrieve',
-        'put': 'update',
-        'patch': 'partial_update',
-        'delete': 'destroy'
     }), name='transaction-detail'),
 
     # List & Create Transactions
