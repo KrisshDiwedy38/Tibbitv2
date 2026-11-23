@@ -106,7 +106,10 @@ class ConversationSerializer(serializers.ModelSerializer):
         return 0
 
     def get_latest_message(self, obj):
-        latest = obj.messages.order_by('-timestamp').first()
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        messages = obj.visible_messages(user) if user and user.is_authenticated else obj.messages
+        latest = messages.order_by('-timestamp').first()
         if latest:
             return MessageSerializer(latest).data
         return None

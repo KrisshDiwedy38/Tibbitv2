@@ -1,7 +1,7 @@
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.db.models import Q
+from django.db.models import F, Max, Q
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.auth import get_user_model
 from .models import Conversation, Message
@@ -23,9 +23,19 @@ class ConversationViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        return Conversation.objects.filter(
+        queryset = Conversation.objects.filter(
             Q(buyer=user) | Q(seller=user)
         ).select_related('buyer', 'seller', 'content_type').prefetch_related('messages')
+
+        if self.action == 'list':
+            # Leave out chats this user deleted, unless a message arrived afterwards.
+            # Detail routes still resolve, so re-opening a chat with the same person
+            # (create returns the existing one) works and shows only newer messages.
+            queryset = queryset.annotate(last_message_at=Max('messages__timestamp')).filter(
+                (Q(buyer=user) & (Q(buyer_hidden_at__isnull=True) | Q(last_message_at__gt=F('buyer_hidden_at'))))
+                | (Q(seller=user) & (Q(seller_hidden_at__isnull=True) | Q(last_message_at__gt=F('seller_hidden_at'))))
+            )
+        return queryset
 
     def destroy(self, request, *args, **kwargs):
         conversation = self.get_object()
@@ -53,7 +63,10 @@ class ConversationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        return super().destroy(request, *args, **kwargs)
+        # "Delete for me": hide it for this user only. The row and every message
+        # stay, so the other participant keeps their full history.
+        conversation.hide_for(request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def create(self, request, *args, **kwargs):
         buyer = request.user
@@ -139,8 +152,9 @@ class ConversationViewSet(viewsets.ModelViewSet):
             conversation.save(update_fields=['updated_at'])
             return Response(MessageSerializer(message).data, status=status.HTTP_201_CREATED)
 
-        messages = conversation.messages.all().order_by('timestamp').select_related('sender')
-        
+        # Only what this user hasn't deleted for themselves.
+        messages = conversation.visible_messages(request.user).order_by('timestamp').select_related('sender')
+
         # Mark unread messages as read
         unread_messages = messages.filter(is_read=False).exclude(sender=request.user)
         for msg in unread_messages:
@@ -152,29 +166,10 @@ class ConversationViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def unread_total(self, request):
         user = request.user
+        # Skip messages from before the point this user deleted each chat.
         total = Message.objects.filter(
-            (Q(conversation__buyer=user) | Q(conversation__seller=user)),
+            (Q(conversation__buyer=user) & (Q(conversation__buyer_hidden_at__isnull=True) | Q(timestamp__gt=F('conversation__buyer_hidden_at'))))
+            | (Q(conversation__seller=user) & (Q(conversation__seller_hidden_at__isnull=True) | Q(timestamp__gt=F('conversation__seller_hidden_at')))),
             is_read=False
         ).exclude(sender=user).count()
         return Response({'unread_total': total})
-
-class MessageViewSet(viewsets.ModelViewSet):
-    serializer_class = MessageSerializer
-    permission_classes = [permissions.IsAuthenticated]
-    http_method_names = ['get', 'post', 'head', 'options']
-
-    def get_queryset(self):
-        user = self.request.user
-        return Message.objects.filter(
-            Q(conversation__buyer=user) | Q(conversation__seller=user)
-        ).select_related('conversation', 'sender')
-
-    def perform_create(self, serializer):
-        conversation = serializer.validated_data['conversation']
-        if self.request.user not in [conversation.buyer, conversation.seller]:
-            from rest_framework.exceptions import PermissionDenied
-            raise PermissionDenied("You are not a participant in this conversation.")
-        
-        # Save message and touch conversation updated_at
-        message = serializer.save(sender=self.request.user)
-        conversation.save(update_fields=['updated_at'])

@@ -974,9 +974,9 @@ function MessagesContent() {
           isOpen={isDeleteConfirmOpen}
           onClose={() => setIsDeleteConfirmOpen(false)}
           onConfirm={handleDeleteConversation}
-          title="Delete Conversation"
-          message={`Delete your conversation with ${partnerName}? This can't be undone. Blocked if there's an active trade with an unverified exchange code.`}
-          confirmLabel="Delete"
+          title="Delete for you"
+          message={`Delete this chat for you? ${partnerName} will still see the full conversation. If they message you again, the chat comes back with only the new messages. Blocked while a trade with an unverified exchange code is active.`}
+          confirmLabel="Delete for me"
           cancelLabel="Keep Chat"
           variant="danger"
           isLoading={isDeletingConversation}
