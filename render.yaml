@@ -1,0 +1,41 @@
+# Render Blueprint for the real-time chat server: the same Django backend,
+# started under daphne (ASGI) so it can hold WebSockets open. Vercel keeps
+# serving the site and the REST API; nothing in vercel.json changes.
+#
+# Secrets use sync: false, so Render asks for them in its dashboard and they
+# never live in this file.
+services:
+  - type: web
+    name: tibbit-chat
+    runtime: python
+    plan: free
+    rootDir: backend
+    # Relative to rootDir: backend/backend/requirements.txt, the same list Vercel installs.
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: daphne -b 0.0.0.0 -p $PORT backend.asgi:application
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.5
+      - key: DEBUG
+        value: "False"
+      # Same values as on Vercel:
+      - key: SECRET_KEY
+        sync: false
+      - key: DB_Name
+        sync: false
+      - key: DB_User
+        sync: false
+      - key: DB_Pass
+        sync: false
+      - key: DB_Host
+        sync: false
+      - key: DB_Port
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      # This service's own hostname, e.g. tibbit-chat.onrender.com
+      - key: ALLOWED_HOSTS
+        sync: false
+      # The site's origin(s), e.g. https://tibbit.kdiwedy.com (only these may open a socket)
+      - key: CORS_ORIGINS
+        sync: false

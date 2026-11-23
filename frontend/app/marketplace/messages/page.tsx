@@ -131,6 +131,7 @@ function MessagesContent() {
   const [isSending, setIsSending] = useState(false);
   const [sendMessageError, setSendMessageError] = useState<string | null>(null);
   const [showMobileChat, setShowMobileChat] = useState(false);
+  const [socketLive, setSocketLive] = useState(false);
 
   // Layer 5: Exchange & Review States
   const [activeTransaction, setActiveTransaction] = useState<TransactionData | null>(null);
@@ -188,6 +189,12 @@ function MessagesContent() {
     } finally {
       setIsLoadingConversations(false);
     }
+  };
+
+  // A message can arrive twice (the socket push and the REST send response), so
+  // append by id only once.
+  const addMessage = (message: Message) => {
+    setMessages(prev => (prev.some(m => m.id === message.id) ? prev : [...prev, message]));
   };
 
   // Fetch messages for active conversation
@@ -277,11 +284,59 @@ function MessagesContent() {
     }
   }, [selectedConversation?.id]);
 
-  // Polling for real-time updates
+  // Live messages over a WebSocket. If the socket can't open (no socket server
+  // configured, server asleep, Redis down) or drops, socketLive stays false and the
+  // 8 s polling below keeps the chat working.
+  useEffect(() => {
+    const conversationId = selectedConversation?.id;
+    const wsBase = (
+      process.env.NEXT_PUBLIC_CHAT_WS_URL ||
+      (window.location.hostname === "localhost" ? "ws://localhost:8000" : "")
+    ).replace(/\/$/, "");
+    if (!conversationId || !wsBase) return;
+
+    let socket: WebSocket | null = null;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        // The socket server is on another domain and never sees our auth cookie,
+        // so the API (which does) hands out a single-use, 30-second ticket.
+        const res = await api.post(`/api/messaging/conversations/${conversationId}/ws_ticket/`);
+        if (cancelled) return;
+        socket = new WebSocket(`${wsBase}/ws/chat/${conversationId}/?ticket=${encodeURIComponent(res.data.ticket)}`);
+        socket.onopen = () => setSocketLive(true);
+        socket.onclose = () => setSocketLive(false);
+        socket.onmessage = (event) => {
+          let data: any;
+          try {
+            data = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          if (data?.type !== "message") return;
+          addMessage(data as Message);
+          // A message from the other person: re-fetch once so it is marked read
+          // server-side and the unread badge clears, same as when polling.
+          if (data.sender !== user?.id) fetchMessages(conversationId, false);
+        };
+      } catch {
+        // No ticket: stay on polling.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      setSocketLive(false);
+      socket?.close();
+    };
+  }, [selectedConversation?.id]);
+
+  // Polling: messages only while the socket is down; the trade banner always.
   useEffect(() => {
     const interval = setInterval(() => {
       if (selectedConversation && document.visibilityState === "visible") {
-        fetchMessages(selectedConversation.id, false);
+        if (!socketLive) fetchMessages(selectedConversation.id, false);
         if (!isVerifyModalOpen && !isReviewModalOpen) {
           fetchTransactionContext(false);
         }
@@ -289,7 +344,7 @@ function MessagesContent() {
     }, 8000);
 
     return () => clearInterval(interval);
-  }, [selectedConversation?.id, isVerifyModalOpen, isReviewModalOpen]);
+  }, [selectedConversation?.id, isVerifyModalOpen, isReviewModalOpen, socketLive]);
 
   // Send message
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -306,7 +361,7 @@ function MessagesContent() {
         content
       });
 
-      setMessages(prev => [...prev, res.data]);
+      addMessage(res.data);
       setTimeout(scrollToBottom, 50);
 
       // Update sidebar preview
@@ -359,7 +414,7 @@ function MessagesContent() {
         const msgRes = await api.post(`/api/messaging/conversations/${selectedConversation.id}/messages/`, {
           content: `🤝 Initiated safe on-campus trade. Verify 6-digit exchange codes when meeting in person to confirm!`
         });
-        setMessages(prev => [...prev, msgRes.data]);
+        addMessage(msgRes.data);
       } catch (msgErr) {
         console.error("Trade started, but failed to post the system message", msgErr);
       }
@@ -387,7 +442,7 @@ function MessagesContent() {
           const msgRes = await api.post(`/api/messaging/conversations/${selectedConversation.id}/messages/`, {
             content: `❌ Trade cancelled before exchange codes were verified.`
           });
-          setMessages(prev => [...prev, msgRes.data]);
+          addMessage(msgRes.data);
         } catch (msgErr) {
           console.error("Trade cancelled, but failed to post the system message", msgErr);
         }

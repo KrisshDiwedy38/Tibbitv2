@@ -6,6 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.contrib.auth import get_user_model
 from .models import Conversation, Message
 from .serializers import ConversationSerializer, MessageSerializer
+from .realtime import broadcast_message, issue_ticket
 from listings.models import Listings
 from launchpad.models import StartupProject
 from community.models import ForumPost
@@ -150,6 +151,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
             serializer.is_valid(raise_exception=True)
             message = serializer.save(sender=request.user)
             conversation.save(update_fields=['updated_at'])
+            broadcast_message(message)
             return Response(MessageSerializer(message).data, status=status.HTTP_201_CREATED)
 
         # Only what this user hasn't deleted for themselves.
@@ -162,6 +164,15 @@ class ConversationViewSet(viewsets.ModelViewSet):
             
         serializer = MessageSerializer(messages, many=True)
         return Response(serializer.data)
+
+    @action(detail=True, methods=['post'])
+    def ws_ticket(self, request, pk=None):
+        """
+        Single-use, 30-second ticket for opening this conversation's socket.
+        get_object() means only the two participants can get one (404 otherwise).
+        """
+        conversation = self.get_object()
+        return Response({"ticket": issue_ticket(request.user.id, conversation.id)})
 
     @action(detail=False, methods=['get'])
     def unread_total(self, request):

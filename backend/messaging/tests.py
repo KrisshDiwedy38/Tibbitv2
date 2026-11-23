@@ -105,6 +105,6 @@ class ChatConsumerAuthTestCase(TransactionTestCase):
         # of the authenticated connection's own identity.
         await communicator.send_json_to({'message': 'hi', 'sender_id': self.seller.id})
         response = await communicator.receive_json_from()
-        self.assertEqual(response['sender_id'], self.buyer.id)
+        self.assertEqual(response['sender'], self.buyer.id)
 
         await communicator.disconnect()

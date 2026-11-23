@@ -45,6 +45,10 @@ SECURE_HSTS_SECONDS = 31536000  # 1 year
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True
 SECURE_SSL_REDIRECT = not DEBUG
+# Vercel and Render terminate HTTPS at their proxy and forward plain HTTP with
+# X-Forwarded-Proto set (both overwrite any client-sent value). Without this,
+# Django sees every request as HTTP and SECURE_SSL_REDIRECT redirect-loops on Render.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 
@@ -209,11 +213,6 @@ ANYMAIL = {
 EMAIL_BACKEND = "anymail.backends.resend.EmailBackend"
 DEFAULT_FROM_EMAIL = "Tibbit <noreply@tibbit.kdiwedy.com>"
 
-CHANNEL_LAYERS = {
-    'default': {
-        'BACKEND': 'channels.layers.InMemoryChannelLayer'
-    }
-}
 
 # OTP Settings 
 OTP_EXPIRY_MINUTES = 10
@@ -280,6 +279,23 @@ if REDIS_URL:
     }
     DJANGO_REDIS_LOG_IGNORED_EXCEPTIONS = True
 # Without REDIS_URL (local dev, tests) Django's default in-memory cache is used.
+
+# Real-time chat fan-out. The socket server (Render) and the REST API (Vercel) are
+# separate processes, so a message saved by either has to reach the sockets held
+# by the other through Redis. The pub/sub layer is used rather than the default
+# list-based one because it sends far fewer Redis commands, which keeps it inside
+# Upstash's free tier. In-memory only works inside one process (local dev).
+if REDIS_URL:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels_redis.pubsub.RedisPubSubChannelLayer',
+            'CONFIG': {
+                'hosts': [{'address': REDIS_URL, 'socket_connect_timeout': 2, **REDIS_SSL_KWARGS}],
+            },
+        }
+    }
+else:
+    CHANNEL_LAYERS = {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}}
 
 SIMPLE_JWT = {
    'ACCESS_TOKEN_LIFETIME' : timedelta(minutes=15),

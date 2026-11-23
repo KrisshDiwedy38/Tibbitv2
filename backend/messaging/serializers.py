@@ -5,6 +5,8 @@ from launchpad.models import StartupProject
 from community.models import ForumPost
 
 class MessageSerializer(serializers.ModelSerializer):
+    # Same cap as the WebSocket path (realtime.MAX_MESSAGE_LENGTH).
+    content = serializers.CharField(max_length=2000)
     sender_email = serializers.CharField(source='sender.email', read_only=True)
     sender_name = serializers.SerializerMethodField()
     sender_avatar = serializers.SerializerMethodField()
