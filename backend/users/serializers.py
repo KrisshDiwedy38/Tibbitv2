@@ -239,7 +239,7 @@ class PublicUserProfileSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'username', 'name', 'first_name', 'last_name', 'avatar', 'university',
             'bio', 'graduation_year', 'reputation_score', 'reviews_count',
-            'reviews', 'listings', 'member_since'
+            'no_show_count', 'reviews', 'listings', 'member_since'
         ]
 
     def get_name(self, obj):
@@ -262,5 +262,12 @@ class PublicUserProfileSerializer(serializers.ModelSerializer):
     def get_listings(self, obj):
         from listings.serializers import ListingSerializer
         from listings.models import Listings
+        # Campus isolation: profiles are public, but a seller's listings only show
+        # to signed-in students at the same university.
+        request = self.context.get('request')
+        viewer = getattr(request, 'user', None)
+        if not (viewer and viewer.is_authenticated and viewer.university_id
+                and viewer.university_id == obj.university_id):
+            return []
         listings = Listings.objects.filter(seller=obj, status='active').select_related('category', 'seller').prefetch_related('images').order_by('-created_at')
         return ListingSerializer(listings, many=True, context=self.context).data

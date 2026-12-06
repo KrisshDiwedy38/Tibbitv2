@@ -9,7 +9,6 @@ https://docs.djangoproject.com/en/5.0/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.0/ref/settings/
 """
-import psycopg2
 import os
 from dotenv import load_dotenv
 from pathlib import Path
@@ -40,13 +39,16 @@ CORS_ALLOW_ALL_ORIGINS = False
 CORS_ALLOW_CREDENTIALS = True
 
 # Security headers (production)
-SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
 SECURE_HSTS_SECONDS = 31536000  # 1 year
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True
 SECURE_SSL_REDIRECT = not DEBUG
+# Vercel and Render terminate HTTPS at their proxy and forward plain HTTP with
+# X-Forwarded-Proto set (both overwrite any client-sent value). Without this,
+# Django sees every request as HTTP and SECURE_SSL_REDIRECT redirect-loops on Render.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 
@@ -120,7 +122,8 @@ DATABASES = {
         'HOST': DB_HOST,
         'PORT': DB_PORT,
         'OPTIONS': {
-            'sslmode': 'require',
+            # CI's throwaway Postgres has no TLS; production always defaults to require.
+            'sslmode': os.environ.get('DB_SSLMODE', 'require'),
         },
         # Reuse the connection (incl. its TLS handshake to the remote Supabase
         # pooler) across requests handled by the same warm serverless instance,
@@ -210,15 +213,22 @@ ANYMAIL = {
 EMAIL_BACKEND = "anymail.backends.resend.EmailBackend"
 DEFAULT_FROM_EMAIL = "Tibbit <noreply@tibbit.kdiwedy.com>"
 
-CHANNEL_LAYERS = {
-    'default': {
-        'BACKEND': 'channels.layers.InMemoryChannelLayer'
-    }
-}
 
 # OTP Settings 
 OTP_EXPIRY_MINUTES = 10
 OTP_MAX_ATTEMPTS = 5
+# One rolling window per user covers both limits: at most OTP_MAX_SENDS_PER_WINDOW
+# codes emailed, and OTP_MAX_ATTEMPTS wrong guesses, before the window runs out.
+OTP_WINDOW_MINUTES = 60
+OTP_MAX_SENDS_PER_WINDOW = 3
+
+# No-show protection (transactions.Transaction.report_no_show)
+NO_SHOW_REPUTATION_PENALTY = 0.5     # stars off reputation_score per no-show
+NO_SHOW_TRADE_BLOCK_THRESHOLD = 3    # this many no-shows blocks starting new trades
+
+# Shared secret for the stale-trade expiry endpoint. Vercel Cron sends it as
+# "Authorization: Bearer <CRON_SECRET>". Empty = the endpoint refuses everything.
+CRON_SECRET = os.environ.get('CRON_SECRET', '')
 
 REST_FRAMEWORK = {
    'DEFAULT_AUTHENTICATION_CLASSES' : ['users.authentication.CookieJWTAuthentication'],
@@ -228,12 +238,72 @@ REST_FRAMEWORK = {
    'DEFAULT_THROTTLE_CLASSES': [
        'rest_framework.throttling.AnonRateThrottle',
        'rest_framework.throttling.UserRateThrottle',
+       # Only applies to views that set throttle_scope (the auth endpoints).
+       'rest_framework.throttling.ScopedRateThrottle',
    ],
    'DEFAULT_THROTTLE_RATES': {
        'anon': '10/minute',
        'user': '100/minute',
-   }
+       # Tighter limits where guessing is the attack: passwords and 6-digit codes.
+       'login': '5/minute',
+       'register': '5/minute',
+       'otp_verify': '5/minute',
+       'otp_resend': '5/minute',
+       'password_reset': '5/minute',
+   },
+   # Client IP for anonymous throttling = the last X-Forwarded-For entry, the one
+   # added by the platform's proxy (Vercel / Render). Without this, DRF trusts the
+   # whole header, and a client could fake a new IP on every request.
+   'NUM_PROXIES': 1,
 }
+
+# Throttle counters (and later the WebSocket tickets) need one store shared by
+# every server instance. Vercel runs many instances, each with its own memory, so
+# the default in-process cache let each one count to 100 separately.
+REDIS_URL = os.environ.get('REDIS_URL')
+# Verify Upstash's TLS certificate against certifi's CA bundle rather than the OS
+# store: some Windows machines carry an expired root that fails the handshake.
+# certifi is already installed (a dependency of requests).
+REDIS_SSL_KWARGS = {}
+if REDIS_URL and REDIS_URL.startswith('rediss://'):
+    import certifi
+    REDIS_SSL_KWARGS = {'ssl_ca_certs': certifi.where()}
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django_redis.cache.RedisCache',
+            'LOCATION': REDIS_URL,
+            'OPTIONS': {
+                'CLIENT_CLASS': 'django_redis.client.DefaultClient',
+                # If Redis is down, cache calls return nothing instead of raising:
+                # rate limits fail open (the OTP attempt caps are in Postgres, so
+                # they still hold) rather than taking the whole API down.
+                'IGNORE_EXCEPTIONS': True,
+                'SOCKET_CONNECT_TIMEOUT': 2,
+                'SOCKET_TIMEOUT': 2,
+                'CONNECTION_POOL_KWARGS': REDIS_SSL_KWARGS,
+            },
+        }
+    }
+    DJANGO_REDIS_LOG_IGNORED_EXCEPTIONS = True
+# Without REDIS_URL (local dev, tests) Django's default in-memory cache is used.
+
+# Real-time chat fan-out. The socket server (Render) and the REST API (Vercel) are
+# separate processes, so a message saved by either has to reach the sockets held
+# by the other through Redis. The pub/sub layer is used rather than the default
+# list-based one because it sends far fewer Redis commands, which keeps it inside
+# Upstash's free tier. In-memory only works inside one process (local dev).
+if REDIS_URL:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels_redis.pubsub.RedisPubSubChannelLayer',
+            'CONFIG': {
+                'hosts': [{'address': REDIS_URL, 'socket_connect_timeout': 2, **REDIS_SSL_KWARGS}],
+            },
+        }
+    }
+else:
+    CHANNEL_LAYERS = {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}}
 
 SIMPLE_JWT = {
    'ACCESS_TOKEN_LIFETIME' : timedelta(minutes=15),
@@ -263,6 +333,11 @@ LOGGING = {
       },
    },
 }
+
+if DEBUG:
+   # Local dev only: show users.models INFO logs (the [DEV OTP] line) in the console.
+   LOGGING['handlers']['console'] = {'class': 'logging.StreamHandler'}
+   LOGGING['loggers']['users'] = {'handlers': ['console'], 'level': 'INFO'}
 
 
 

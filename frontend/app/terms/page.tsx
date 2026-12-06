@@ -7,6 +7,12 @@ import ContactModal from "@/components/modals/ContactModal";
 import ReportBugModal from "@/components/modals/ReportBugModal";
 
 type ModalType = "contact" | "bug" | null;
+// Fill these in before this page goes live. Placeholders are deliberately visible.
+// India's IT Rules, 2021 require a named Grievance Officer with contact details.
+const LAST_UPDATED = "NOVEMBER 2026";
+const OPERATOR_NAME = "[OPERATOR: your name or registered entity]";
+const GRIEVANCE_OFFICER = "[GRIEVANCE OFFICER: name, email address]";
+const JURISDICTION_CITY = "[CITY]";
 
 export default function TermsPage() {
   const [activeModal, setActiveModal] = useState<ModalType>(null);
@@ -34,116 +40,88 @@ export default function TermsPage() {
             TERMS OF <br /> SERVICE
           </h1>
           <p className="text-sm font-bold text-white/50 uppercase tracking-widest">
-            LAST UPDATED: MAY 2026
+            LAST UPDATED: {LAST_UPDATED}
           </p>
         </div>
 
         <div className="space-y-6 text-white/80 font-medium leading-relaxed">
           <p>
-            Welcome to Tibbit. These Terms of Service ("Terms") govern your access to and use of our website, waitlist, and related services.
-          </p>
-          <p>
-            By accessing our website or joining the Tibbit waitlist, you agree to these Terms. If you do not agree with these Terms, please do not use our services.
+            These Terms govern your use of Tibbit, a campus-only marketplace operated by {OPERATOR_NAME}. By creating an account you agree to them and to our Privacy Policy.
           </p>
 
           <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">1. Eligibility</h2>
-          <p>
-            By using Tibbit or joining the waitlist, you represent that:
-          </p>
           <ul className="list-disc pl-6 space-y-2">
-            <li>You are at least 16 years old</li>
-            <li>The information you provide is accurate and complete</li>
-            <li>You are authorized to use the email address submitted</li>
-          </ul>
-          <p>
-            We reserve the right to refuse access or remove users who violate these Terms.
-          </p>
-
-          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">2. Waitlist Participation</h2>
-          <p>
-            Joining the Tibbit waitlist does not guarantee access to the platform, early access privileges, or launch availability at your institution.
-          </p>
-          <p>
-            Access may be granted gradually based on factors including university rollout plans, system capacity, testing phases, and community growth.
-          </p>
-          <p>
-            We reserve the right to:
-          </p>
-          <ul className="list-disc pl-6 space-y-2">
-            <li>Modify, pause, or discontinue the waitlist at any time</li>
-            <li>Limit or revoke access to any user</li>
-            <li>Change launch timelines, features, or availability without prior notice</li>
+            <li>You must be 18 or older and a current student with a working email address from a university supported on Tibbit.</li>
+            <li>One account per person. The details you give us must be accurate and your own.</li>
           </ul>
 
-          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">3. Acceptable Use</h2>
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">2. Your Account</h2>
           <p>
-            You agree not to:
+            Keep your password private. You are responsible for what happens on your account. Tell us right away if you think someone else has accessed it.
           </p>
+
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">3. Tibbit Is Not a Party to Your Trades</h2>
+          <p>
+            Tibbit helps students find each other. Every sale or service is an agreement directly between the buyer and the seller. Tibbit does not hold money, process payments, inspect items or guarantee their quality, safety, legality or delivery. University email verification confirms someone is a student; it does not guarantee how they will behave.
+          </p>
+
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">4. Meetups and Exchange Codes</h2>
           <ul className="list-disc pl-6 space-y-2">
-            <li>Submit false, misleading, or fraudulent information</li>
-            <li>Attempt to manipulate waitlist rankings or referral systems</li>
-            <li>Interfere with the security or operation of the website</li>
-            <li>Use automated systems, bots, or scripts to abuse the platform</li>
-            <li>Violate any applicable laws or regulations while using Tibbit</li>
-          </ul>
-          <p>
-            Any misuse of the platform may result in suspension, removal from the waitlist, or restriction of future access.
-          </p>
-
-          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">4. Intellectual Property</h2>
-          <p>
-            All content, branding, logos, designs, software, and materials associated with Tibbit are owned by or licensed to Tibbit and are protected by applicable intellectual property laws.
-          </p>
-          <p>
-            You may not reproduce, distribute, modify, or commercially use any Tibbit content without prior written permission.
-          </p>
-
-          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">5. Privacy</h2>
-          <p>
-            Your use of Tibbit is also governed by our Privacy Policy, which explains how we collect, use, and protect your information.
-          </p>
-          <p>
-            By using our services, you acknowledge that you have read and understood our Privacy Policy.
-          </p>
-
-          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">6. Third-Party Services</h2>
-          <p>
-            Tibbit may rely on third-party providers for hosting, analytics, communications, authentication, or related services. We are not responsible for the practices, policies, or content of third-party services.
-          </p>
-
-          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">7. Disclaimer of Warranties</h2>
-          <p>
-            Tibbit and all related services are provided on an "as is" and "as available" basis without warranties of any kind, whether express or implied.
-          </p>
-          <p>
-            We do not guarantee that:
-          </p>
-          <ul className="list-disc pl-6 space-y-2">
-            <li>The service will be uninterrupted or error-free</li>
-            <li>The website will always be secure or available</li>
-            <li>The platform will meet all user expectations or requirements</li>
+            <li>When you start a trade you agree a meetup time. Meet in a safe, public place on campus.</li>
+            <li>Each of you gets a one-time exchange code. Give yours to the other person in person, at the handoff, and never before.</li>
+            <li>Enter the other person’s code only once you have what you agreed to receive. Entering it confirms the handoff on your side. When both sides have entered codes, the trade is complete and stock is updated.</li>
+            <li>A pending trade reserves the item. It expires automatically 24 hours after the meetup time if no handoff is confirmed.</li>
           </ul>
 
-          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">8. Limitation of Liability</h2>
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">5. No-Shows</h2>
+          <ul className="list-disc pl-6 space-y-2">
+            <li>If you agree to a meetup and do not turn up, the other person can report a no-show starting 30 minutes after the meetup time, as long as no exchange code was entered.</li>
+            <li>Each no-show is shown on your profile and lowers your reputation score. With 3 or more, you cannot start or join new trades.</li>
+            <li>Only report a no-show if you were there and the other person never came. False reports break these Terms. If you think a report against you is wrong, contact us and we will review it.</li>
+          </ul>
+
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">6. What You Can’t List or Do</h2>
+          <ul className="list-disc pl-6 space-y-2">
+            <li>Anything illegal, stolen or counterfeit; weapons; drugs, alcohol, tobacco or vapes; prescription medicines; animals.</li>
+            <li>Completing graded assignments, exams or applications on someone else’s behalf. Tutoring and feedback are fine.</li>
+            <li>Fake or misleading listings, scams, spam, harassment or hate.</li>
+            <li>Getting around campus restrictions, scraping the site, or trying to break or bypass its security.</li>
+          </ul>
+
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">7. Your Content</h2>
           <p>
-            To the maximum extent permitted by law, Tibbit shall not be liable for any indirect, incidental, consequential, special, or punitive damages arising from or related to your use of the website, waitlist, or services.
-          </p>
-          <p>
-            Your use of the platform is at your own risk.
+            You keep ownership of what you post. You give Tibbit permission to store and show it as needed to run the service. You must have the right to post any photo or text you upload. We may remove content that breaks these Terms.
           </p>
 
-          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">9. Changes to These Terms</h2>
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">8. Reviews</h2>
+          <p>Reviews must be honest and about the trade itself. Do not offer or demand reviews in exchange for anything.</p>
+
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">9. Suspension</h2>
           <p>
-            We may update or revise these Terms from time to time. Continued use of the website or services after changes become effective constitutes acceptance of the updated Terms.
-          </p>
-          <p>
-            The latest version will always be posted on this page with the updated revision date.
+            We may limit, suspend or close accounts that break these Terms or put other students at risk. You can stop using Tibbit and ask us to delete your account at any time.
           </p>
 
-          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">10. Contact Information</h2>
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">10. Disclaimer</h2>
           <p>
-            If you have questions about these Terms, please contact us.
+            Tibbit is provided “as is”. We work to keep it available and secure but cannot promise it will always be error-free or uninterrupted.
           </p>
+
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">11. Limitation of Liability</h2>
+          <p>
+            To the extent the law allows, Tibbit is not liable for losses arising from trades between users, from items or services exchanged, or from indirect or consequential damages. Nothing in these Terms limits liability that cannot be limited by law.
+          </p>
+
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">12. Changes</h2>
+          <p>
+            We may update these Terms. We will change the date above, and notify you by email or in the app before significant changes take effect. Continuing to use Tibbit after that means you accept them.
+          </p>
+
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">13. Governing Law</h2>
+          <p>These Terms are governed by the laws of India. Courts at {JURISDICTION_CITY} have jurisdiction.</p>
+
+          <h2 className="text-2xl font-black uppercase text-white mt-12 mb-4">14. Grievance Officer and Contact</h2>
+          <p>{GRIEVANCE_OFFICER}</p>
+          <p>You can also reach us through the Contact link at the bottom of this page.</p>
         </div>
       </main>
 

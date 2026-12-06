@@ -12,6 +12,7 @@ interface User {
   last_name: string;
   university?: string;
   reputation_score?: number;
+  no_show_count?: number;
   profile_picture?: string | null;
 }
 

@@ -18,6 +18,17 @@ from .serializers import (
 )
 from .models import University, CustomUser
 from django.conf import settings
+import math
+
+
+def _otp_send_limit_response(user):
+    """429 for when a user has used up their OTP emails for the current window."""
+    wait = user.otp_retry_after_seconds()
+    return Response(
+        {"error": f"Too many codes requested. Try again in {math.ceil(wait / 60)} minute(s)."},
+        status=status.HTTP_429_TOO_MANY_REQUESTS,
+        headers={"Retry-After": str(wait)},
+    )
 
 class UniversityListView(APIView):
     permission_classes = [AllowAny]
@@ -29,6 +40,7 @@ class UniversityListView(APIView):
 
 class RegistrationView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'register'
     
     def post(self, request):
         serializer = RegistrationSerializer(data=request.data)
@@ -42,6 +54,7 @@ class RegistrationView(APIView):
 
 class OTPVerifyView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'otp_verify'
 
     def post(self, request):
         serializer = OTPVerifySerializer(data=request.data)
@@ -90,17 +103,20 @@ class OTPVerifyView(APIView):
 
 class ResendOTPView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'otp_resend'
 
     def post(self, request):
         serializer = ResendOTPSerializer(data=request.data)
         if serializer.is_valid():
             user = serializer.context['user']
-            user.generate_otp()
+            if user.generate_otp() is None:
+                return _otp_send_limit_response(user)
             return Response({"message": "A new OTP has been sent to your email."}, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'login'
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
@@ -137,18 +153,21 @@ class LoginView(APIView):
 
 class PasswordResetRequestView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'otp_resend'
 
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
         if serializer.is_valid():
             user = serializer.context['user']
-            user.generate_otp()
+            if user.generate_otp() is None:
+                return _otp_send_limit_response(user)
             return Response({"message": "Password reset OTP sent to email."}, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 class PasswordResetConfirmView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'password_reset'
 
     def post(self, request):
         serializer = PasswordResetConfirmSerializer(data=request.data)
@@ -231,6 +250,7 @@ class UserProfileView(APIView):
         data["email"] = user.email
         data["university"] = user.university.name if user.university else None
         data["reputation_score"] = user.reputation_score
+        data["no_show_count"] = user.no_show_count
         return Response(data, status=status.HTTP_200_OK)
 
     def put(self, request):

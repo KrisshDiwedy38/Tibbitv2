@@ -5,6 +5,8 @@ from launchpad.models import StartupProject
 from community.models import ForumPost
 
 class MessageSerializer(serializers.ModelSerializer):
+    # Same cap as the WebSocket path (realtime.MAX_MESSAGE_LENGTH).
+    content = serializers.CharField(max_length=2000)
     sender_email = serializers.CharField(source='sender.email', read_only=True)
     sender_name = serializers.SerializerMethodField()
     sender_avatar = serializers.SerializerMethodField()
@@ -106,7 +108,10 @@ class ConversationSerializer(serializers.ModelSerializer):
         return 0
 
     def get_latest_message(self, obj):
-        latest = obj.messages.order_by('-timestamp').first()
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        messages = obj.visible_messages(user) if user and user.is_authenticated else obj.messages
+        latest = messages.order_by('-timestamp').first()
         if latest:
             return MessageSerializer(latest).data
         return None
