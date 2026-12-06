@@ -51,3 +51,7 @@ TibbitToDo.txt
 scratch/
 scratch_*.py
 screen.html
+
+# Local-only: docs, AI tooling, editor settings, generated graph
+CLAUDE.md
+.claude/
