@@ -11,7 +11,7 @@ export default function MarketplaceSection() {
           Peer-to-Peer Marketplace
         </h2>
 
-        <div className="w-full max-w-5xl mx-auto flex flex-col gap-10 items-center pt-8">
+        <div className="w-full flex flex-col gap-10 items-center pt-8">
           {/* Text Content */}
           <div className="w-full space-y-4 text-center">
             <h3 className="text-2xl sm:text-4xl font-black uppercase tracking-tighter text-primary-container">Buy, Sell, Trade</h3>
@@ -29,7 +29,7 @@ export default function MarketplaceSection() {
           </div>
 
           {/* Image mock */}
-          <Link href="/marketplace" className="w-full max-w-4xl relative group rounded-lg border border-[#262626] hover:border-primary-container transition-colors duration-300 bg-black overflow-hidden flex items-center justify-center p-2 sm:p-4 mx-auto cursor-pointer block">
+          <Link href="/marketplace" className="w-full relative group rounded-lg border border-[#262626] hover:border-primary-container transition-colors duration-300 bg-black overflow-hidden flex items-center justify-center p-2 sm:p-4 mx-auto cursor-pointer block">
             <img src="/images/marketplace_ui.png" alt="Marketplace UI Mockup" className="w-full h-auto object-contain rounded transition-transform duration-500 group-hover:scale-[1.02]" />
           </Link>
         </div>
